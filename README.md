@@ -130,7 +130,7 @@ The selected Style and Mode buttons receive an `Active:` prefix.
 | **Add Solid** | Adds selected Shapes to the Convex Hull's Solid inputs. |
 | **Remove Selected** | Removes selected Solids and Obstacles while retaining at least two Solids. |
 | **Swap Roles** | Changes selected Solids to Obstacles and selected Obstacles to Solids. |
-| **Add Obstacle** | Adds selected Shapes as Obstacles without duplicating connections. |
+| **Add Obstacle** | Gives selected Shapes the Obstacle role; selected Solids are removed from the Hull first while retaining at least two Solids. |
 | **Clear All Obstacles** | Removes all Obstacles without changing Solid connections. |
 | **Sync** | Rebuilds the generated expression and refreshes input metadata. |
 | **Belt / Metaball** | Selects the outline style. |
@@ -227,7 +227,9 @@ Select the target Convex Hull together with the source Shapes you want to edit.
 
 - **Add Solid:** connects the selected Shapes to the Hull and removes any
   previous Obstacle role.
-- **Add Obstacle:** preserves existing Obstacle inputs and adds only new ones.
+- **Add Obstacle:** gives every selected Shape the Obstacle role. If a selected
+  Shape is currently a Solid, it is removed from the Hull inputs first. The
+  operation stops safely if that would leave fewer than two Solids.
 - **Remove Selected:** removes selected inputs in one operation. Safe Obstacle
   removal edits only trailing Obstacle inputs, avoiding the old reset-all-inputs
   bug. If the layout is inconsistent, the tool stops and requests Sync.
@@ -251,8 +253,10 @@ Click **Lock Connections** to snapshot the current assignments:
   selection.
 
 Locked routes are stored in generated expression metadata, so they survive
-Sync, reopening the panel, and Composition copying. Adding, removing, or
-swapping inputs clears the lock because the topology has changed.
+Sync, reopening the panel, and Composition copying. Appending new Solids keeps
+the existing lock because previous Solid indexes remain stable. Removing or
+reordering Solids, swapping roles, or changing Obstacles clears the lock when
+the stored routes can no longer be trusted.
 
 Pairs cannot be locked: Pairs is intentionally a live distance-based topology.
 
@@ -261,10 +265,16 @@ Pairs cannot be locked: Pairs is intentionally a live distance-based topology.
 The JavaScript Deformer is stored below its Convex Hull. This helps Cavalry copy
 the full rig and remap internal Layer IDs when a Composition is duplicated.
 
-The generated expression also stores Obstacle hierarchy descriptors. If a
-copied dynamic connection is missing, select the copied Hull and click
-**Sync**. Recovery uses hierarchy information instead of guessing between
-duplicate layer names.
+After duplicating a Group, the panel resolves the copied Hull from the selected
+Group or from a selected Shape inside it. Add Solid, Add Obstacle, and Sync will
+therefore edit the copied rig instead of the previously active original Hull.
+
+The generated expression stores Solid and Obstacle paths relative to its Hull.
+Before Add, Remove, Sync, or Auto Connect rebuilds anything, copied inputs that
+still point at the original Group are localized to unambiguous counterparts in
+the copied Group. If a copied dynamic connection is missing, select the copied
+Hull and click **Sync**. Recovery uses hierarchy information instead of
+guessing between duplicate layer names.
 
 For a rig created with an older script:
 
@@ -326,9 +336,10 @@ expression.
 | An Obstacle does nothing in Detach Outside | A fully external Obstacle is intentionally ignored. Move it into contact or choose Pool. |
 | Pairs does nothing | Select Metaball first. Pairs is not available in Belt. |
 | Lock Connections reports an error | Add at least one Obstacle and use Pool or Detach Outside; Pairs cannot be locked. |
-| A locked route returned to Auto Connect | Adding, removing, or swapping inputs invalidates stored edge indexes and intentionally clears the lock. |
+| Lock says no Deformer but generated Deformers are visible below the Hull | Reopen the panel and click Sync or Lock. The panel recovers the first valid generated child and removes duplicate siblings used only by that Hull. |
+| A locked route returned to Auto Connect | Removing/reordering Solids, swapping roles, or changing Obstacles invalidates stored routes. Appending a new Solid now preserves the lock. |
 | Belt separates by distance | Select the Hull and Sync it to replace an expression from an older build. |
-| A copied Composition is broken | Select the copied Hull and Sync. Upgrade the original before copying again when possible. |
+| A copied Composition is broken | Select the copied Group (or its Hull) and Sync. Upgrade the original before copying again when possible. |
 | Removing a Shape changes unrelated geometry | Install the latest files and Sync once so the validated removal workflow is stored. |
 | Updated files do not change an old scene | Generated expressions are stored in the scene. Sync each old Hull once. |
 | A template is missing | Restore `Vector Metaball Deformer_assets` next to the main script. |

@@ -107,6 +107,8 @@ function readMeta(deformerId) {
       core.unbreakable = !!core.unbreakable;
       core.connectionsLocked = !!core.connectionsLocked;
       core.lockedRoutes = core.lockedRoutes instanceof Array ? core.lockedRoutes : [];
+      core.solids = core.solids instanceof Array ? core.solids : [];
+      core.obstacles = core.obstacles instanceof Array ? core.obstacles : [];
       return core;
     } catch (coreError) {}
   }
@@ -193,6 +195,34 @@ function hierarchyIndexPath(rootId, layerId) {
   return reverse.reverse();
 }
 
+function hierarchyRelativePath(fromId, layerId) {
+  var fromAncestors = {};
+  var current = fromId;
+  for (var up = 0; up < 64 && current; up++) {
+    fromAncestors[current] = up;
+    try { current = api.getParent(current) || ""; } catch (parentError) { current = ""; }
+  }
+
+  var downReverse = [];
+  current = layerId;
+  for (var i = 0; i < 64 && current; i++) {
+    if (typeof fromAncestors[current] === "number") {
+      return { up: fromAncestors[current], down: downReverse.reverse() };
+    }
+    var parentId = "";
+    try { parentId = api.getParent(current) || ""; } catch (error) { return null; }
+    if (!parentId) return null;
+    var children = [];
+    try { children = api.getChildren(parentId) || []; } catch (childrenError) { return null; }
+    var index = -1;
+    for (var c = 0; c < children.length; c++) if (children[c] === current) index = c;
+    if (index < 0) return null;
+    downReverse.push(index);
+    current = parentId;
+  }
+  return null;
+}
+
 function describeLayers(hullId, layers) {
   var rootId = hierarchyRoot(hullId);
   var result = [];
@@ -201,7 +231,12 @@ function describeLayers(hullId, layers) {
     var type = "";
     try { name = api.getNiceName(layers[i]) || ""; } catch (nameError) {}
     try { type = api.getLayerType(layers[i]) || ""; } catch (typeError) {}
-    result.push({ name: name, type: type, path: hierarchyIndexPath(rootId, layers[i]) });
+    result.push({
+      name: name,
+      type: type,
+      path: hierarchyIndexPath(rootId, layers[i]),
+      relative: hierarchyRelativePath(hullId, layers[i])
+    });
   }
   return result;
 }
@@ -333,6 +368,19 @@ function descriptorMatches(layerId, descriptor) {
 
 function resolveLayerDescriptor(hullId, descriptor) {
   if (!descriptor) return "";
+  if (descriptor.relative && typeof descriptor.relative.up === "number" && descriptor.relative.down instanceof Array) {
+    var relativeCurrent = hullId;
+    for (var u = 0; u < descriptor.relative.up && relativeCurrent; u++) {
+      try { relativeCurrent = api.getParent(relativeCurrent) || ""; } catch (relativeParentError) { relativeCurrent = ""; }
+    }
+    for (var r = 0; r < descriptor.relative.down.length && relativeCurrent; r++) {
+      var relativeChildren = [];
+      try { relativeChildren = api.getChildren(relativeCurrent) || []; } catch (relativeChildrenError) { relativeChildren = []; }
+      var relativeIndex = descriptor.relative.down[r];
+      relativeCurrent = relativeIndex >= 0 && relativeIndex < relativeChildren.length ? relativeChildren[relativeIndex] : "";
+    }
+    if (descriptorMatches(relativeCurrent, descriptor)) return relativeCurrent;
+  }
   var rootId = hierarchyRoot(hullId);
   var current = rootId;
   if (descriptor.path && descriptor.path.length) {
@@ -365,29 +413,207 @@ function resolveLayerDescriptor(hullId, descriptor) {
   return matches.length === 1 ? matches[0] : "";
 }
 
+function isBelow(layerId, ancestorId) {
+  var current = layerId;
+  var visited = {};
+  for (var i = 0; i < 64 && current && !visited[current]; i++) {
+    if (current === ancestorId) return true;
+    visited[current] = true;
+    try { current = api.getParent(current) || ""; } catch (error) { current = ""; }
+  }
+  return false;
+}
+
+function uniqueDescriptorBelow(scopeId, descriptor, excluded) {
+  if (!scopeId || !descriptor) return "";
+  var queue = [scopeId];
+  var visited = {};
+  var match = "";
+  while (queue.length) {
+    var current = queue.shift();
+    if (!current || visited[current]) continue;
+    visited[current] = true;
+    if ((!excluded || !excluded[current]) && descriptorMatches(current, descriptor)) {
+      if (match && match !== current) return "";
+      match = current;
+    }
+    var children = [];
+    try { children = api.getChildren(current) || []; } catch (childrenError) {}
+    for (var i = 0; i < children.length; i++) queue.push(children[i]);
+  }
+  return match;
+}
+
+function localDescriptorMatch(hullId, descriptor, excluded) {
+  var scopeId = "";
+  try { scopeId = api.getParent(hullId) || ""; } catch (error) {}
+  if (!scopeId) return "";
+  return uniqueDescriptorBelow(scopeId, descriptor, excluded);
+}
+
 function replaceConnectedLayers(layerId, listAttr, layers) {
   var attrs = listAttrIds(layerId, listAttr);
   for (var i = attrs.length - 1; i >= 0; i--) api.removeArrayIndex(layerId, attrs[i]);
   for (var j = 0; j < layers.length; j++) api.connect(layers[j], "id", layerId, listAttr, true);
 }
 
+function collectHullsBelow(layerId, limit) {
+  var result = [];
+  var queue = [layerId];
+  var visited = {};
+  while (queue.length && result.length < limit) {
+    var current = queue.shift();
+    if (!current || visited[current] || !api.layerExists(current)) continue;
+    visited[current] = true;
+    try {
+      if (api.getLayerType(current) === "convexHull") {
+        result.push(current);
+        continue;
+      }
+    } catch (typeError) {}
+    var children = [];
+    try { children = api.getChildren(current) || []; } catch (childrenError) {}
+    for (var i = 0; i < children.length; i++) queue.push(children[i]);
+  }
+  return result;
+}
+
+// Cavalry selects the new Group, rather than every child, after duplicating a
+// hierarchy. Resolve the Hull from that selected scope before falling back to
+// the remembered Hull; otherwise Add Solid/Obstacle edits the original rig.
+function hullFromSelection(selection) {
+  var direct = [];
+  var seenDirect = {};
+  for (var i = 0; i < selection.length; i++) {
+    var selectedId = selection[i];
+    if (!api.layerExists(selectedId)) continue;
+    try {
+      if (api.getLayerType(selectedId) === "convexHull" && !seenDirect[selectedId]) {
+        seenDirect[selectedId] = true;
+        direct.push(selectedId);
+      }
+    } catch (typeError) {}
+  }
+  if (direct.length > 1) throw new Error("Select only one Convex Hull.");
+  if (direct.length === 1) return direct[0];
+
+  var contained = [];
+  var seenContained = {};
+  for (var s = 0; s < selection.length; s++) {
+    var below = collectHullsBelow(selection[s], 2);
+    for (var b = 0; b < below.length; b++) {
+      if (!seenContained[below[b]]) {
+        seenContained[below[b]] = true;
+        contained.push(below[b]);
+      }
+    }
+  }
+  if (contained.length > 1) throw new Error("The selection contains more than one Convex Hull.");
+  if (contained.length === 1) return contained[0];
+
+  // If only a Shape inside the copied Group is selected, use the nearest
+  // ancestor scope that contains exactly one Hull.
+  var nearestId = "";
+  var nearestDistance = Infinity;
+  var nearestAmbiguous = false;
+  for (var n = 0; n < selection.length; n++) {
+    var current = selection[n];
+    for (var distance = 1; distance < 64; distance++) {
+      var parentId = "";
+      try { parentId = api.getParent(current) || ""; } catch (parentError) {}
+      if (!parentId) break;
+      var scoped = collectHullsBelow(parentId, 2);
+      if (scoped.length === 1) {
+        if (distance < nearestDistance) {
+          nearestId = scoped[0];
+          nearestDistance = distance;
+          nearestAmbiguous = false;
+        } else if (distance === nearestDistance && nearestId !== scoped[0]) {
+          nearestAmbiguous = true;
+        }
+        break;
+      }
+      current = parentId;
+    }
+  }
+  if (nearestAmbiguous) throw new Error("The selection is associated with more than one Convex Hull.");
+  return nearestId;
+}
+
 function selectedHull() {
   var selection = api.getSelection(true);
-  var hullId = "";
-  for (var i = 0; i < selection.length; i++) {
-    if (api.getLayerType(selection[i]) !== "convexHull") continue;
-    if (hullId) throw new Error("Select only one Convex Hull.");
-    hullId = selection[i];
-  }
+  var hullId = hullFromSelection(selection);
   if (hullId) return hullId;
   if (activeHullId && api.layerExists(activeHullId) && api.getLayerType(activeHullId) === "convexHull") return activeHullId;
-  throw new Error("Select a Convex Hull first.");
+  throw new Error("Select a Convex Hull, a Group containing one, or a Shape inside that Group.");
 }
 
 function findAttachedDeformer(hullId) {
   var deformers = connectedLayers(hullId, "deformers");
   for (var i = 0; i < deformers.length; i++) if (readMeta(deformers[i])) return deformers[i];
+
+  // Some Cavalry builds keep the connection but do not expose the Hull's
+  // deformer array consistently through getArrayCount/getAttrChildren. Verify
+  // metadata-bearing child Deformers from their outgoing connection too.
+  var children = [];
+  try { children = api.getChildren(hullId) || []; } catch (childrenError) {}
+  for (var c = 0; c < children.length; c++) {
+    if (!readMeta(children[c])) continue;
+    var users = hullsUsingDeformer(children[c]);
+    for (var u = 0; u < users.length; u++) if (users[u] === hullId) return children[c];
+  }
   return "";
+}
+
+function generatedChildDeformers(hullId) {
+  var result = [];
+  var children = [];
+  try { children = api.getChildren(hullId) || []; } catch (childrenError) {}
+  for (var i = 0; i < children.length; i++) {
+    if (api.layerExists(children[i]) && readMeta(children[i])) result.push(children[i]);
+  }
+  return result;
+}
+
+function cleanupOrphanedChildDeformers(hullId, keepId) {
+  var candidates = generatedChildDeformers(hullId);
+  var removed = 0;
+  var previousWorking = isWorking;
+  isWorking = true;
+  try {
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i] === keepId) continue;
+      var users = hullsUsingDeformer(candidates[i]);
+      // Delete only a generated sibling that is unused or used exclusively by
+      // this Hull. Anything shared with another Hull is preserved.
+      if (users.length > 1 || (users.length === 1 && users[0] !== hullId)) continue;
+      try {
+        api.deleteLayer(candidates[i]);
+        removed++;
+      } catch (deleteError) {}
+    }
+  } finally {
+    isWorking = previousWorking;
+  }
+  return removed;
+}
+
+function findOrRecoverDeformer(hullId) {
+  var attached = findAttachedDeformer(hullId);
+  if (attached) {
+    cleanupOrphanedChildDeformers(hullId, attached);
+    return attached;
+  }
+
+  var candidates = generatedChildDeformers(hullId);
+  if (!candidates.length) return "";
+
+  // Reuse the first generated child (the original one in Scene order) and
+  // remove only metadata-bearing siblings that have no Hull users.
+  var recovered = candidates[0];
+  attachDeformer(hullId, recovered);
+  cleanupOrphanedChildDeformers(hullId, recovered);
+  return recovered;
 }
 
 function deformerInputs(deformerId) {
@@ -416,8 +642,20 @@ function existingObstacles(deformerId, hullId) {
     var connection = "";
     try { connection = api.getInConnection(deformerId, "array." + (CONTROL_COUNT + solidCount + i)); } catch (error) {}
     var layerId = sourceLayer(connection);
-    if ((!layerId || !api.layerExists(layerId)) && hullId && descriptors[i]) {
-      layerId = resolveLayerDescriptor(hullId, descriptors[i]);
+    if (hullId && descriptors[i]) {
+      var relativeLayer = descriptors[i].relative ? resolveLayerDescriptor(hullId, descriptors[i]) : "";
+      var hullScope = "";
+      try { hullScope = api.getParent(hullId) || ""; } catch (scopeError) {}
+      var localLayer = localDescriptorMatch(hullId, descriptors[i], seen);
+      if (relativeLayer) {
+        layerId = relativeLayer;
+      } else if (localLayer && hullScope && (!layerId || !api.layerExists(layerId) || !isBelow(layerId, hullScope))) {
+        // Old copied rigs can retain a valid connection to the original Group.
+        // Prefer the unique matching Shape beside the copied Hull.
+        layerId = localLayer;
+      } else if (!layerId || !api.layerExists(layerId)) {
+        layerId = resolveLayerDescriptor(hullId, descriptors[i]);
+      }
     }
     if (layerId && api.layerExists(layerId) && api.isShape(layerId) && !seen[layerId]) {
       seen[layerId] = true;
@@ -425,6 +663,55 @@ function existingObstacles(deformerId, hullId) {
     }
   }
   return result;
+}
+
+function basicLayerDescriptor(layerId) {
+  var name = "";
+  var type = "";
+  try { name = api.getNiceName(layerId) || ""; } catch (nameError) {}
+  try { type = api.getLayerType(layerId) || ""; } catch (typeError) {}
+  return { name: name, type: type };
+}
+
+// A copied Hull may keep valid-looking Solid connections to Shapes in the
+// original Group. Before an edit, replace only those out-of-scope connections
+// for which the copied Group contains one unambiguous local counterpart.
+function localizeCopiedHullSolids(hullId, deformerId, protectedLayers) {
+  var scopeId = "";
+  try { scopeId = api.getParent(hullId) || ""; } catch (scopeError) {}
+  if (!scopeId) return false;
+
+  var solids = connectedLayers(hullId, "shapes");
+  if (!solids.length) return false;
+  var meta = deformerId ? readMeta(deformerId) : null;
+  var descriptors = meta && meta.solids instanceof Array ? meta.solids : [];
+  var excluded = {};
+  excluded[hullId] = true;
+  if (deformerId) excluded[deformerId] = true;
+  if (protectedLayers) {
+    for (var protectedId in protectedLayers) {
+      if (protectedLayers.hasOwnProperty(protectedId) && protectedLayers[protectedId]) excluded[protectedId] = true;
+    }
+  }
+  var localized = solids.slice();
+  var changed = false;
+  var seen = {};
+
+  for (var i = 0; i < solids.length; i++) {
+    var candidate = solids[i];
+    if (!isBelow(solids[i], scopeId)) {
+      var descriptor = descriptors[i] || basicLayerDescriptor(solids[i]);
+      var local = uniqueDescriptorBelow(scopeId, descriptor, excluded);
+      if (local) candidate = local;
+    }
+    if (seen[candidate]) return false;
+    seen[candidate] = true;
+    localized[i] = candidate;
+    if (candidate !== solids[i]) changed = true;
+  }
+
+  if (changed) replaceConnectedLayers(hullId, "shapes", localized);
+  return changed;
 }
 
 function selectedObstacleCandidates(hullId, solids) {
@@ -462,7 +749,7 @@ function inputNames(start, count) {
   return names.join(", ");
 }
 
-function buildExpression(mode, style, solidCount, obstacleCount, obstacleDescriptors) {
+function buildExpression(mode, style, solidCount, obstacleCount, solidDescriptors, obstacleDescriptors) {
   var path = mode === "connected" ? TEMPLATE_CONNECTED : TEMPLATE_DISCONNECTED;
   if (!api.filePathExists(path)) throw new Error("Missing Vector Metaball template: " + path);
   var source = api.readFromFile(path);
@@ -470,6 +757,7 @@ function buildExpression(mode, style, solidCount, obstacleCount, obstacleDescrip
   source = source.replace(/__OBSTACLE_COUNT__/g, String(obstacleCount));
   source = source.replace(/__SOLID_INPUTS__/g, inputNames(0, solidCount));
   source = source.replace(/__OBSTACLE_INPUTS__/g, inputNames(solidCount, obstacleCount));
+  source = source.replace(/__SOLID_DESCRIPTORS__/g, JSON.stringify(solidDescriptors || []));
   source = source.replace(/__OBSTACLE_DESCRIPTORS__/g, JSON.stringify(obstacleDescriptors || []));
   source = source.replace(/__OUTLINE_STYLE__/g, style);
   source = source.replace(/__UNBREAKABLE__/g, "false");
@@ -661,6 +949,20 @@ function applyControlSnapshot(deformerId, snapshot) {
   }
 }
 
+function isAppendOnlySolidChange(previousMeta, snapshot, solids, obstacles) {
+  if (!previousMeta || !snapshot ||
+      solids.length <= (previousMeta.solidCount || 0) ||
+      obstacles.length !== (previousMeta.obstacleCount || 0)) return false;
+  var previousSolidCount = previousMeta.solidCount || 0;
+  for (var s = 0; s < previousSolidCount; s++) {
+    if (snapshot.inputs[s] !== solids[s]) return false;
+  }
+  for (var o = 0; o < obstacles.length; o++) {
+    if (snapshot.inputs[previousSolidCount + o] !== obstacles[o]) return false;
+  }
+  return true;
+}
+
 function rebuild(hullId, deformerId, obstacles) {
   var solids = connectedLayers(hullId, "shapes");
   if (solids.length < 2) throw new Error("The Convex Hull needs at least two Input Shapes.");
@@ -671,15 +973,19 @@ function rebuild(hullId, deformerId, obstacles) {
   obstacles = uniqueValid(obstacles, excluded);
   var ordered = solids.concat(obstacles);
   var snapshot = snapshotCoreDeformer(deformerId);
+  var solidDescriptors = describeLayers(hullId, solids);
   var obstacleDescriptors = describeLayers(hullId, obstacles);
   var previousMeta = readMeta(deformerId);
 
   var topologyChanged = previousMeta && (
     previousMeta.solidCount !== solids.length ||
     previousMeta.obstacleCount !== obstacles.length ||
+    JSON.stringify(previousMeta.solids || []) !== JSON.stringify(solidDescriptors) ||
     JSON.stringify(previousMeta.obstacles || []) !== JSON.stringify(obstacleDescriptors)
   );
-  if (currentConnectionsLocked && (topologyChanged || !lockedRoutesAreValid(solids.length, obstacles.length))) {
+  var appendOnlySolidChange = isAppendOnlySolidChange(previousMeta, snapshot, solids, obstacles);
+  if (currentConnectionsLocked &&
+      ((topologyChanged && !appendOnlySolidChange) || !lockedRoutesAreValid(solids.length, obstacles.length))) {
     currentConnectionsLocked = false;
     currentLockedRoutes = [];
     updateConnectionUI();
@@ -689,7 +995,7 @@ function rebuild(hullId, deformerId, obstacles) {
   try {
     prepareV2Controls(deformerId);
     for (var i = 0; i < ordered.length; i++) addLayerInput(deformerId, ordered[i], CONTROL_COUNT + i, i);
-    api.set(deformerId, { expression: buildExpression(currentMode, currentStyle, solids.length, obstacles.length, obstacleDescriptors) });
+    api.set(deformerId, { expression: buildExpression(currentMode, currentStyle, solids.length, obstacles.length, solidDescriptors, obstacleDescriptors) });
     api.rename(deformerId, "Convex Hull Vector Metaball V2");
   } catch (rebuildError) {
     if (snapshot) {
@@ -764,7 +1070,14 @@ function removeObstacleInputs(hullId, deformerId, obstacleIndexes, remainingCoun
     for (var r = 0; r < remainingCount; r++) {
       api.renameAttribute(deformerId, "array." + (CONTROL_COUNT + solidCount + r), "shape" + (solidCount + r));
     }
-    api.set(deformerId, { expression: buildExpression(currentMode, currentStyle, solidCount, remainingCount, describeLayers(hullId, keptObstacleLayers)) });
+    api.set(deformerId, { expression: buildExpression(
+      currentMode,
+      currentStyle,
+      solidCount,
+      remainingCount,
+      describeLayers(hullId, connectedLayers(hullId, "shapes")),
+      describeLayers(hullId, keptObstacleLayers)
+    ) });
     ensureDeformerParent(hullId, deformerId);
   } catch (removalError) {
     try {
@@ -839,6 +1152,8 @@ function attachDeformer(hullId, deformerId) {
   api.connect(deformerId, "id", hullId, "deformers", true);
   var connected = connectedLayers(hullId, "deformers");
   for (var i = 0; i < connected.length; i++) if (connected[i] === deformerId) return;
+  var users = hullsUsingDeformer(deformerId);
+  for (var u = 0; u < users.length; u++) if (users[u] === hullId) return;
   throw new Error("Could not attach the Deformer to the Convex Hull.");
 }
 
@@ -884,7 +1199,8 @@ function createOrSync(includeSelectedObstacles) {
   var createdId = "";
   try {
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
+    localizeCopiedHullSolids(hullId, deformerId);
     var wasCreated = false;
     if (!deformerId) {
       deformerId = createUnattachedDeformer();
@@ -935,7 +1251,12 @@ function createHullAndDeformer() {
       }
     }
 
-    // Preserve the existing workflow when a Hull is explicitly selected.
+    // Preserve the existing workflow when a Hull, its containing Group, or a
+    // Shape in that Group is explicitly selected.
+    if (!selectedHulls.length) {
+      var scopedHull = hullFromSelection(selection);
+      if (scopedHull) selectedHulls.push(scopedHull);
+    }
     if (selectedHulls.length) {
       createOrSync(false);
       return;
@@ -1000,6 +1321,7 @@ function createHullAndDeformer() {
 function addSelectedSolids() {
   try {
     var hullId = selectedHull();
+    localizeCopiedHullSolids(hullId, findOrRecoverDeformer(hullId));
     var selection = api.getSelection(true);
     var existing = connectedLayers(hullId, "shapes");
     var seen = {};
@@ -1025,12 +1347,113 @@ function addSelectedSolids() {
   }
 }
 
+function addSelectedObstacles() {
+  var createdId = "";
+  var hullId = "";
+  var originalSolids = null;
+  var hullMutated = false;
+  try {
+    hullId = selectedHull();
+    var selection = api.getSelection(true);
+    var selectedShapes = [];
+    var selectedMap = {};
+    for (var i = 0; i < selection.length; i++) {
+      var selectedId = selection[i];
+      if (selectedId === hullId || selectedMap[selectedId] || !api.layerExists(selectedId) || !api.isShape(selectedId)) continue;
+      selectedMap[selectedId] = true;
+      selectedShapes.push(selectedId);
+    }
+    if (!selectedShapes.length) throw new Error("Select the Convex Hull and at least one Shape to use as an Obstacle.");
+
+    var deformerId = findOrRecoverDeformer(hullId);
+    // Do not let legacy copy recovery claim the intended Obstacle as a Solid
+    // merely because it has the same default name and type.
+    localizeCopiedHullSolids(hullId, deformerId, selectedMap);
+    originalSolids = connectedLayers(hullId, "shapes");
+    var meta = deformerId ? readMeta(deformerId) : null;
+    var solidDescriptors = meta && meta.solids instanceof Array ? meta.solids : [];
+    var scopeId = "";
+    try { scopeId = api.getParent(hullId) || ""; } catch (scopeError) {}
+    var keptSolids = [];
+    var movedSolidCount = 0;
+
+    for (var s = 0; s < originalSolids.length; s++) {
+      var moveToObstacle = !!selectedMap[originalSolids[s]];
+      // In an old copied rig the Hull may still reference the original Solid.
+      // Treat a selected, same-role local counterpart as that Solid so the
+      // explicit Obstacle action wins instead of turning it back into Solid.
+      if (!moveToObstacle && scopeId && !isBelow(originalSolids[s], scopeId)) {
+        var descriptor = solidDescriptors[s] || basicLayerDescriptor(originalSolids[s]);
+        var matchingSourceCount = 0;
+        for (var q = 0; q < originalSolids.length; q++) {
+          if (!isBelow(originalSolids[q], scopeId) && descriptorMatches(originalSolids[q], descriptor)) matchingSourceCount++;
+        }
+        var counterpart = "";
+        if (matchingSourceCount === 1) {
+          for (var c = 0; c < selectedShapes.length; c++) {
+            if (isBelow(selectedShapes[c], scopeId) && descriptorMatches(selectedShapes[c], descriptor)) {
+              if (counterpart) { counterpart = ""; break; }
+              counterpart = selectedShapes[c];
+            }
+          }
+        }
+        if (counterpart) moveToObstacle = true;
+      }
+      if (moveToObstacle) movedSolidCount++;
+      else keptSolids.push(originalSolids[s]);
+    }
+
+    if (movedSolidCount && keptSolids.length < 2) {
+      throw new Error("The Convex Hull must keep at least two Solid inputs. Add another Solid before converting this one to an Obstacle.");
+    }
+
+    var obstacles = deformerId ? existingObstacles(deformerId, hullId) : [];
+    obstacles = obstacles.concat(selectedShapes);
+    if (movedSolidCount) {
+      replaceConnectedLayers(hullId, "shapes", keptSolids);
+      hullMutated = true;
+    }
+
+    var wasCreated = false;
+    if (!deformerId) {
+      deformerId = createUnattachedDeformer();
+      createdId = deformerId;
+      wasCreated = true;
+    }
+    var result;
+    if (wasCreated) {
+      result = rebuild(hullId, deformerId, obstacles);
+      attachDeformer(hullId, deformerId);
+    } else {
+      var exclusive = rebuildExclusive(hullId, deformerId, obstacles);
+      deformerId = exclusive.deformerId;
+      result = exclusive.result;
+    }
+    hullMutated = false;
+    createdId = "";
+    api.select([hullId]);
+    showStatus("Obstacle role applied: " + result.obstacles + " Obstacle(s), " + result.solids + " Solid(s).");
+  } catch (error) {
+    if (hullMutated && hullId && originalSolids) {
+      try { replaceConnectedLayers(hullId, "shapes", originalSolids); } catch (rollbackError) {
+        error = new Error((error.message || String(error)) + " Hull rollback also failed: " + (rollbackError.message || String(rollbackError)));
+      }
+    }
+    if (createdId && api.layerExists(createdId)) {
+      try { api.deleteLayer(createdId); } catch (cleanupError) {}
+    }
+    showError(error.message || String(error));
+  }
+}
+
 function removeSelectedItems() {
   var hullId = "";
   var originalSolids = null;
   var hullMutated = false;
   try {
     hullId = selectedHull();
+    var deformerId = findOrRecoverDeformer(hullId);
+    localizeCopiedHullSolids(hullId, deformerId);
     var selection = api.getSelection(true);
     originalSolids = connectedLayers(hullId, "shapes");
     var remove = {};
@@ -1060,7 +1483,6 @@ function removeSelectedItems() {
       throw new Error("The Convex Hull must keep at least two Solid inputs.");
     }
 
-    var deformerId = findAttachedDeformer(hullId);
     var oldObstacles = deformerId ? existingObstacles(deformerId, hullId) : [];
     var keptObstacles = [];
     var removedObstacleCount = 0;
@@ -1094,6 +1516,8 @@ function convertSelectedRoles() {
   var hullMutated = false;
   try {
     var hullId = selectedHull();
+    var existingDeformerId = findOrRecoverDeformer(hullId);
+    localizeCopiedHullSolids(hullId, existingDeformerId);
     rollbackHullId = hullId;
     rollbackSolids = connectedLayers(hullId, "shapes");
     var selectionMap = {};
@@ -1120,7 +1544,7 @@ function convertSelectedRoles() {
       }
     }
 
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = existingDeformerId;
     var oldObstacles = deformerId ? existingObstacles(deformerId, hullId) : [];
     var obstaclesToSolids = [];
     var keptObstacles = [];
@@ -1180,8 +1604,9 @@ function convertSelectedRoles() {
 function removeSelectedObstacles() {
   try {
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
     if (!deformerId) throw new Error("This Convex Hull has no Belt Deformer.");
+    localizeCopiedHullSolids(hullId, deformerId);
     var remove = {};
     var selection = api.getSelection(true);
     for (var i = 0; i < selection.length; i++) remove[selection[i]] = true;
@@ -1211,8 +1636,9 @@ function removeSelectedObstacles() {
 function clearAll() {
   try {
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
     if (!deformerId) throw new Error("This Convex Hull has no Belt Deformer.");
+    localizeCopiedHullSolids(hullId, deformerId);
     var old = existingObstacles(deformerId, hullId);
     if (!old.length) throw new Error("This Convex Hull has no Obstacles to clear.");
     var removedIndexes = [];
@@ -1248,11 +1674,12 @@ function applyMode(mode) {
   updateModeUI();
   try {
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
     if (!deformerId) {
       showStatus("New Deformers will use " + niceMode(mode) + ".");
       return;
     }
+    localizeCopiedHullSolids(hullId, deformerId);
     editingExisting = true;
     var modeObstacles = existingObstacles(deformerId, hullId);
     var exclusive = rebuildExclusive(hullId, deformerId, modeObstacles);
@@ -1281,8 +1708,9 @@ function applyConnectionLock() {
   try {
     if (currentMode === "pairs") throw new Error("Lock Connections is unavailable in Pairs mode.");
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
     if (!deformerId) throw new Error("Create or Sync a Deformer before locking connections.");
+    localizeCopiedHullSolids(hullId, deformerId);
     editingExisting = true;
     var obstacles = existingObstacles(deformerId, hullId);
     if (currentConnectionsLocked) {
@@ -1318,11 +1746,12 @@ function applyStyle(style) {
   updateModeUI();
   try {
     var hullId = selectedHull();
-    var deformerId = findAttachedDeformer(hullId);
+    var deformerId = findOrRecoverDeformer(hullId);
     if (!deformerId) {
       showStatus("New Deformers will use " + niceStyle(style) + ".");
       return;
     }
+    localizeCopiedHullSolids(hullId, deformerId);
     editingExisting = true;
     var styleObstacles = existingObstacles(deformerId, hullId);
     var exclusive = rebuildExclusive(hullId, deformerId, styleObstacles);
@@ -1347,9 +1776,13 @@ function loadSelection() {
   if (isWorking) return;
   selectionLabel.setText("Selected: " + api.getSelection().length + " layers");
   var selection = api.getSelection(true);
-  for (var i = 0; i < selection.length; i++) {
-    if (api.getLayerType(selection[i]) !== "convexHull") continue;
-    activeHullId = selection[i];
+  var selectedHullId = "";
+  try { selectedHullId = hullFromSelection(selection); } catch (selectionError) {
+    statusLabel.setText(selectionError.message || String(selectionError));
+    return;
+  }
+  if (selectedHullId) {
+    activeHullId = selectedHullId;
     activeDeformerId = findAttachedDeformer(activeHullId);
     var meta = readMeta(activeDeformerId);
     if (meta && meta.kind === "core") {
@@ -1374,7 +1807,7 @@ function loadSelection() {
 createDeformerButton.onClick = createHullAndDeformer;
 addSolidsButton.onClick = addSelectedSolids;
 convertButton.onClick = convertSelectedRoles;
-addObstaclesButton.onClick = function() { createOrSync(true); };
+addObstaclesButton.onClick = addSelectedObstacles;
 syncButton.onClick = function() { createOrSync(false); };
 removeButton.onClick = removeSelectedItems;
 clearButton.onClick = clearAll;
