@@ -1,92 +1,109 @@
 # Vector Metaball Deformer for Cavalry
 
-Vector Metaball Deformer is a script-driven, live 2D liquid-outline system for
+A live, script-driven 2D liquid-outline system for
 [Cavalry](https://cavalry.scenegroup.co/). It creates and manages a native
-**Convex Hull** plus a **JavaScript Deformer**, then builds either a straight
-tangent belt or a rounded vector-metaball outline around animated Shape layers.
+**Convex Hull** with a **JavaScript Deformer**, producing either a straight
+tangent Belt or a rounded vector Metaball around animated Shape layers.
 
-The tool is designed for motion work: source Shapes remain editable, transforms
-and animation evaluate live, and changing most Deformer controls does not
-require another sync.
+> This repository keeps its original `cavalry-convex-hull-belt-deformer` URL,
+> but the current tool and entry point are **Vector Metaball Deformer V2**.
 
-## Highlights
+[Download the latest main branch](https://github.com/fafamotion/cavalry-convex-hull-belt-deformer/archive/refs/heads/main.zip)
 
-- Creates a complete Convex Hull + JavaScript Deformer rig from two or more
-  selected Shape layers in one click.
-- Supports **Belt** and **Metaball** outline styles.
-- Supports **Pool**, **Detach Outside**, and Metaball-only **Pairs** behavior.
-- Manages Shape roles as **Solids** and **Obstacles**.
+## At a Glance
+
+| Item | Current behavior |
+|---|---|
+| Entry point | `Vector Metaball Deformer.js` |
+| Cavalry | 2.7 or later |
+| Default style | Belt |
+| Default mode | Pool |
+| Styles | Belt, Metaball |
+| Belt modes | Pool, Detach Outside |
+| Metaball modes | Pool, Detach Outside, Pairs |
+| UI language | English text buttons |
+| Live updates | Shape transforms, animation, Duplicators, and Deformer controls |
+
+The most important mode rule is simple: **Pairs is Metaball-only**. Belt never
+separates Shapes by distance.
+
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Quick Start](#quick-start)
+- [Panel Reference](#panel-reference)
+- [Solids and Obstacles](#solids-and-obstacles)
+- [Styles and Modes](#styles-and-modes)
+- [Deformer Controls](#deformer-controls)
+- [Editing a Rig](#editing-a-rig)
+- [Copying Compositions](#copying-compositions)
+- [Duplicator Support](#duplicator-support)
+- [When to Sync](#when-to-sync)
+- [Upgrade from the Old Belt Deformer](#upgrade-from-the-old-belt-deformer)
+- [Troubleshooting](#troubleshooting)
+- [How It Works](#how-it-works)
+- [Known Limitations](#known-limitations)
+
+## Features
+
+- Builds a complete Convex Hull + JavaScript Deformer rig from two or more
+  selected Shapes in one click.
+- Supports straight **Belt** outlines and rounded **Metaball** outlines.
+- Supports **Pool**, **Detach Outside**, and Metaball-only **Pairs**.
+- Manages input roles as **Solids** and **Obstacles**.
 - Adds, removes, clears, or swaps roles without resetting unrelated Shapes.
-- Preserves animated control values, keyframes, interpolation, Bezier handles,
-  and direct input connections when rebuilding a compatible rig.
-- Keeps the JavaScript Deformer parented to its Convex Hull so copied
-  Compositions can retain the rig and remap internal Layer IDs.
-- Stores obstacle hierarchy descriptors in expression metadata so **Sync** can
-  recover copied obstacle connections when Cavalry drops a dynamic connection.
-- Handles Duplicator output as one obstacle envelope rather than generating a
-  crossing connection for every copy.
-- Uses English text buttons; no external icon files are required.
+- Preserves compatible control values, keyframes, interpolation, Bezier
+  handles, and direct control connections during a rebuild.
+- Parents the JavaScript Deformer to its Hull to improve Composition copying
+  and Cavalry Layer ID remapping.
+- Stores Obstacle hierarchy descriptors so Sync can recover copied inputs.
+- Treats one Duplicator as one evaluated Obstacle envelope.
+- Requires no external icon assets.
 
 ## Requirements
 
-- Cavalry **2.7 or later**.
-- At least two Cavalry Shape layers that output closed path geometry.
-- Convex or convex-like source outlines. Concave Shapes are treated through
-  their convex envelopes by the tangent solver.
+- Cavalry **2.7+**.
+- At least two Shape layers with closed path output.
+- Convex or convex-like geometry. Strongly concave Shapes use their convex
+  envelopes.
 
-## Package Contents
-
-Keep the main script and its asset folder together:
-
-```text
-cavalry-convex-hull-belt-deformer/
-├── Vector Metaball Deformer.js
-├── Vector Metaball Deformer_assets/
-│   ├── stay_connected_template.js
-│   └── detach_outside_template.js
-├── .gitignore
-└── README.md
-```
-
-The folder name can be changed, but
-`Vector Metaball Deformer_assets` must remain next to
-`Vector Metaball Deformer.js` with that exact name.
-
-## Installation
+## Install
 
 ### macOS
 
-1. Download or clone this repository.
-2. Copy the complete repository folder into:
+1. Download this repository or the
+   [latest ZIP](https://github.com/fafamotion/cavalry-convex-hull-belt-deformer/archive/refs/heads/main.zip).
+2. Keep the complete folder together and place it in:
 
    ```text
    ~/Library/Application Support/Cavalry/Scripts/
    ```
 
-3. Restart Cavalry, or refresh the Scripts menu if Cavalry is already open.
-4. Run **Vector Metaball Deformer.js** from Cavalry's Scripts menu.
+3. Restart Cavalry or refresh its Scripts menu.
+4. Run **Vector Metaball Deformer.js** from the Scripts menu.
 
-Example installed path:
+Example:
 
 ```text
 ~/Library/Application Support/Cavalry/Scripts/cavalry-convex-hull-belt-deformer/Vector Metaball Deformer.js
 ```
 
-On other platforms, place the complete folder in Cavalry's user Scripts
-directory. The relative file structure above must remain unchanged.
+On another platform, use Cavalry's user Scripts directory. The main script and
+its asset directory must stay next to each other.
 
-## Quick Start: Create a Rig Automatically
+## Quick Start
 
 1. Create and select at least two Shape layers.
 2. Run **Vector Metaball Deformer.js**.
 3. Click **Create Metaball Deformer**.
-4. The script creates a native Convex Hull, connects the selected Shapes as
-   Solid inputs, creates the JavaScript Deformer, and attaches it to the Hull.
-5. Choose **Belt** or **Metaball**.
-6. Choose a compatible mode, then animate or move the source Shapes.
+4. The script creates the Convex Hull, connects the selected Shapes as Solids,
+   creates the JavaScript Deformer, and attaches it to the Hull.
+5. Choose Belt or Metaball, then choose a compatible mode.
+6. Move or animate the source Shapes.
 
-If an existing Convex Hull is selected instead, **Create Metaball Deformer**
-uses the existing-Hull sync workflow rather than creating a second Hull.
+If you select an existing Convex Hull before clicking the create button, the
+tool uses the existing-Hull sync workflow instead of creating another Hull.
 
 ## Panel Reference
 
@@ -100,298 +117,237 @@ Selected: ... layers
 Status message
 ```
 
-The active Style and Mode buttons are prefixed with `Active:`.
+The selected Style and Mode buttons receive an `Active:` prefix.
 
-| Button | Behavior |
+| Button | Action |
 |---|---|
-| **Create Metaball Deformer** | Creates a complete rig from selected Shapes, or syncs a selected existing Convex Hull. |
+| **Create Metaball Deformer** | Creates a complete rig from selected Shapes, or syncs a selected Hull. |
 | **Add Solid** | Adds selected Shapes to the Convex Hull's Solid inputs. |
-| **Remove Selected** | Removes selected Solids and Obstacles in one action. At least two Solids are retained. |
-| **Swap Roles** | Converts selected Solids to Obstacles and selected Obstacles to Solids. |
-| **Add Obstacle** | Adds selected Shapes as Obstacle inputs without duplicating existing connections. |
-| **Clear All Obstacles** | Removes every Obstacle while leaving Solid connections untouched. |
+| **Remove Selected** | Removes selected Solids and Obstacles while retaining at least two Solids. |
+| **Swap Roles** | Changes selected Solids to Obstacles and selected Obstacles to Solids. |
+| **Add Obstacle** | Adds selected Shapes as Obstacles without duplicating connections. |
+| **Clear All Obstacles** | Removes all Obstacles without changing Solid connections. |
 | **Sync** | Rebuilds the generated expression and refreshes input metadata. |
-| **Belt** | Uses straight tangent bridges. |
-| **Metaball** | Uses rounded, liquid-looking vector bridges. |
-| **Pool** | Keeps all participating inputs in one connected outline. This is the default mode. |
-| **Detach Outside** | Keeps the Solid body connected while fully external Obstacles stop affecting the Hull. |
-| **Pairs** | Creates distance-based liquid pairs. Available only in Metaball style. |
+| **Belt / Metaball** | Selects the outline style. |
+| **Pool / Detach Outside / Pairs** | Selects the topology behavior; Pairs requires Metaball. |
 
 ## Solids and Obstacles
 
 ### Solids
 
-Solids are the Shapes connected to the native Convex Hull's **Input Shapes**.
-They define the permanent body of the rig.
+Solids are connected to the native Convex Hull's **Input Shapes** and define
+the core body.
 
-- Pool keeps them in one outline.
-- Detach Outside also keeps them in one outline; Solid spacing does not split
-  the body.
-- Pairs may connect or separate them by distance, but only in Metaball style.
-
-The tool will not remove a Solid if doing so would leave the Convex Hull with
-fewer than two Solid inputs.
+- Pool keeps the Solid body connected.
+- Detach Outside also keeps the Solid body connected, regardless of distance.
+- Pairs may connect or separate Shapes by distance, but only in Metaball.
+- The tool refuses to remove a Solid if fewer than two would remain.
 
 ### Obstacles
 
-Obstacles are additional Shape inputs connected to the JavaScript Deformer.
-Their participation depends on the selected mode:
+Obstacles are extra Shape inputs connected to the JavaScript Deformer.
 
-- **Pool:** Obstacles always participate in the combined outline.
-- **Detach Outside:** an Obstacle participates while it is inside or touching
-  the Solid body. Once fully outside, it stops affecting the Hull. Its original
-  source Shape remains visible and independent.
-- **Pairs:** Obstacles take part in the same Metaball pair calculation as the
-  Solids.
+- In **Pool**, every Obstacle remains part of the combined outline.
+- In **Detach Outside**, an Obstacle participates only while inside or touching
+  the Solid body. Once fully outside, it stops affecting the Hull; its source
+  Shape remains visible independently.
+- In **Pairs**, Obstacles join the same Metaball pair calculation as Solids.
 
-Use **Swap Roles** when a Shape should move from one category to the other.
+A Shape cannot be a Solid and an Obstacle at the same time. Use **Swap Roles**
+to move selected Shapes between the two categories.
 
 ## Styles and Modes
 
-### Compatibility Matrix
+### Compatibility
 
 | Style | Pool | Detach Outside | Pairs |
 |---|:---:|:---:|:---:|
 | **Belt** | Yes | Yes | No |
 | **Metaball** | Yes | Yes | Yes |
 
-`Pairs` is intentionally Metaball-only. Clicking it while Belt is active shows
-an explanatory status message and does not change the rig. If a rig is in
-Metaball Pairs and you switch to Belt, the mode automatically changes to
-Detach Outside. Belt therefore never disconnects Shapes by distance.
+If you click Pairs while Belt is active, the panel reports that Pairs is
+available only in Metaball and leaves the current rig unchanged. Switching a
+Metaball Pairs rig back to Belt automatically changes its mode to Detach
+Outside.
 
 ### Belt
 
-Belt traces a classic tangent envelope with straight bridges. It is useful for
-straps, elastic bands, wrapped graphic shapes, and clean mechanical outlines.
+A polygon-to-polygon tangent envelope with straight bridges. It is suited to
+straps, elastic bands, wrapped graphics, and clean mechanical silhouettes.
 
 ### Metaball
 
-Metaball keeps the workflow vector-based while replacing straight transitions
-with rounded liquid bridges. It is useful for fluid typography, cells, blobs,
-and animated merging forms.
+A vector liquid outline with rounded bridges. It is suited to blobs, cells,
+fluid typography, and animated merging forms.
 
 ### Pool
 
-Pool is the default. Solids and Obstacles remain part of one connected outer
-outline even when an Obstacle moves away from the original Solid region.
+The default mode. Solids and Obstacles remain in one connected outer outline,
+including when an Obstacle moves away from the original Solid region.
 
 ### Detach Outside
 
-Detach Outside is role-based, not distance-based for the Solid body:
+Role-based detachment:
 
 - Solids always remain connected.
-- An Obstacle is included while inside or touching the Solid body.
+- An Obstacle participates while inside or touching the Solid body.
 - A fully external Obstacle stops affecting the Hull.
-- Moving that Obstacle back into contact includes it again automatically.
+- Moving it back into contact includes it again.
+
+Solid spacing does not trigger detachment in this mode.
 
 ### Pairs
 
-Pairs is a separate Metaball topology. Each Shape retains its own outline, and
-nearby Shape pairs receive tapered liquid bridges. Connections disappear after
-their surface gap exceeds the threshold derived from `blendRadius`.
+A Metaball-only distance topology. Shapes retain their own outlines while
+nearby pairs receive tapered liquid bridges. A connection disappears when the
+surface gap exceeds the threshold derived from `blendRadius`.
 
-Pairs is the only mode that deliberately separates Shapes by distance.
+Pairs is the only mode that separates Shapes by distance.
 
-## Animatable Deformer Controls
+## Deformer Controls
 
-The generated JavaScript Deformer exposes three controls:
-
-| Control | Default | Description |
+| Control | Default | Purpose |
 |---|---:|---|
-| `blendRadius` | `200` | Controls Metaball bridge depth. In Metaball Pairs, it also controls the pair connection threshold. It does not disconnect Belt or the Solid body in Detach Outside. |
+| `blendRadius` | `200` | Controls Metaball bridge depth and the Pairs connection threshold. It does not disconnect Belt or Detach Outside Solids. |
 | `pressure` | `0` | Inflates positive values or deflates negative values on the final outline. |
-| `quality` | `1` | Sampling level: `0` Low, `1` Medium, `2` High. Use High for final output when necessary. |
+| `quality` | `1` | Sampling level: `0` Low, `1` Medium, `2` High. |
 
-Position, rotation, scale, these controls, and their animation update live.
-Changing them normally does not require Sync.
+Shape position, rotation, scale, animation, and these control values update
+live. They normally do not require Sync.
 
-## Common Workflows
+## Editing a Rig
 
-### Add Solids
+Select the target Convex Hull together with the source Shapes you want to edit.
 
-1. Select the target Convex Hull and one or more Shape layers.
-2. Click **Add Solid**.
-3. The Shapes are connected to the Convex Hull and removed from the Obstacle
-   list if they previously had that role.
+- **Add Solid:** connects the selected Shapes to the Hull and removes any
+  previous Obstacle role.
+- **Add Obstacle:** preserves existing Obstacle inputs and adds only new ones.
+- **Remove Selected:** removes selected inputs in one operation. Safe Obstacle
+  removal edits only trailing Obstacle inputs, avoiding the old reset-all-inputs
+  bug. If the layout is inconsistent, the tool stops and requests Sync.
+- **Swap Roles:** performs both role directions in one transaction.
+- **Clear All Obstacles:** leaves the Solid body and Solid connections intact.
 
-### Add Obstacles
+## Copying Compositions
 
-1. Select the target Convex Hull and one or more Shape layers or Duplicators.
-2. Click **Add Obstacle**.
-3. Existing Obstacle connections are preserved and are not added twice.
+The JavaScript Deformer is stored below its Convex Hull. This helps Cavalry copy
+the full rig and remap internal Layer IDs when a Composition is duplicated.
 
-A Shape cannot be a Solid and an Obstacle at the same time.
+The generated expression also stores Obstacle hierarchy descriptors. If a
+copied dynamic connection is missing, select the copied Hull and click
+**Sync**. Recovery uses hierarchy information instead of guessing between
+duplicate layer names.
 
-### Remove Selected Inputs
+For a rig created with an older script:
 
-1. Select the target Convex Hull plus any Solid or Obstacle source layers that
-   should be removed.
-2. Click **Remove Selected**.
-
-Obstacle removal edits only the trailing Obstacle inputs when safe. It does not
-reconnect every Shape, which avoids the old behavior where a delete operation
-could reset unrelated geometry. If the input layout is inconsistent, the tool
-stops and asks for Sync instead of making a destructive guess.
-
-### Swap Roles
-
-Select the Convex Hull and source Shapes, then click **Swap Roles**. Selected
-Solids become Obstacles and selected Obstacles become Solids in one transaction.
-
-### Clear Obstacles
-
-Select the Convex Hull and click **Clear All Obstacles**. The Solid body and its
-connections remain intact.
-
-## Copying Compositions and Rigs
-
-The JavaScript Deformer is parented below its Convex Hull. This gives Cavalry a
-better chance to copy the complete rig and remap Layer IDs when a Composition
-is duplicated.
-
-The expression also stores hierarchy descriptors for Obstacle inputs. If a
-copied dynamic connection is missing, select the copied Convex Hull and click
-**Sync**. The tool attempts to find the corresponding Shape inside the copied
-Composition by hierarchy rather than guessing between duplicate layer names.
-
-For rigs created by an older version of this project:
-
-1. Install the current files.
+1. Install the current repository files.
 2. Select the original Convex Hull.
 3. Click **Sync** once.
-4. Copy the Composition after the rig has been upgraded.
+4. Copy the Composition after the upgrade.
 
-If multiple Hulls unexpectedly share one Deformer, editing one causes the tool
-to build an exclusive Deformer copy before removing the shared connection. This
-prevents settings from leaking between Hulls.
+If multiple Hulls share one Deformer, editing one causes the tool to create an
+exclusive Deformer before removing the shared connection, preventing settings
+from leaking between Hulls.
 
 ## Duplicator Support
 
-A Duplicator connected as an Obstacle is treated as one evaluated group:
+A Duplicator used as an Obstacle is evaluated as one group:
 
-- Individual copy contours contribute to a common outer envelope.
+- Its copy contours form one outer envelope.
 - Parent and copy transforms, including rotation, are evaluated.
 - The envelope enters the tangent chain once, reducing crossed internal links.
-- Count, distribution, position, scale, rotation, and animation update live
-  after the rig is synced to the current template version.
+- Count, distribution, transforms, and animation update live after the rig is
+  synced to the current templates.
 
-## When to Use Sync
+## When to Sync
 
-Click **Sync** when:
+Use **Sync** when:
 
 - Convex Hull Input Shape connections were changed manually.
-- New Obstacle connections were edited outside the panel.
-- A copied Composition lost a dynamic Obstacle connection.
-- The script or template files were updated.
-- The panel reports an inconsistent or older Deformer input layout.
+- Obstacle connections were edited outside the panel.
+- a copied Composition lost a dynamic Obstacle connection.
+- the script or template files were updated.
+- the panel reports an old or inconsistent input layout.
 
-The Style and Mode buttons sync automatically when they change an existing rig.
+Style and Mode buttons rebuild an existing rig automatically when required.
 
-## How It Works
+## Upgrade from the Old Belt Deformer
 
-1. The native Convex Hull provides the host mesh and material.
-2. Solid and Obstacle Shape paths are evaluated in the Deformer's host space.
-3. Closed contours are sampled and converted to convex polygon envelopes.
-4. Belt mode builds polygon-to-polygon tangent chains.
-5. Metaball mode creates rounded bridge geometry; Pairs creates tapered webs
-   only between Shapes within its connection threshold.
-6. The generated path replaces only the first path of the Hull mesh, preserving
-   the existing mesh material, opacity, fill, stroke, and layer setup.
-7. A native `mergeOverlaps` cleanup is used where the selected topology needs
-   overlapping contours unified.
-
-The expression contains generated metadata describing version, Style, Mode,
-Solid count, Obstacle count, and recoverable Obstacle hierarchy information.
-The panel uses this metadata to edit compatible rigs safely.
-
-## Troubleshooting
-
-### Create Metaball Deformer reports that two Shapes are required
-
-Select at least two layers whose Cavalry layer type is Shape, then click the
-button again. Non-Shape utility layers cannot become Solid inputs.
-
-### An existing Convex Hull is not detected
-
-Select the Convex Hull itself. If adding inputs, select the Convex Hull together
-with the source Shapes.
-
-### An Obstacle does not affect Detach Outside
-
-Detach Outside ignores an Obstacle that is fully outside the Solid body. Move it
-inside or into contact, or choose Pool if it must always participate.
-
-### Pairs does nothing in Belt
-
-This is expected. Select **Metaball**, then select **Pairs**. Pairs is not a Belt
-mode.
-
-### Belt Shapes are separating by distance
-
-Current Belt output should not use distance-based separation. Select the Hull
-and click **Sync** to replace an expression generated by an older script build.
-
-### The copied Composition has a broken result
-
-Install the current version, select the copied Hull, and click **Sync**. For an
-old original rig, upgrade and sync the original before copying it again.
-
-### Removing a Shape changes unrelated geometry
-
-Make sure the current files are installed and click **Sync** once. The current
-Remove Selected workflow validates the input layout and edits only the required
-connections when possible.
-
-### The scene still uses older behavior after updating files
-
-JavaScript Deformers store their generated expression inside the scene. Updating
-the files does not automatically rewrite existing expressions. Select each old
-Hull and click **Sync** once.
-
-### The assets template is missing
-
-Restore the exact package structure from **Package Contents**. Do not move the
-two template files away from `Vector Metaball Deformer_assets`.
-
-## Known Limitations
-
-- Input outlines are treated as convex geometry. Strongly concave source Shapes
-  use their convex envelope.
-- Topology can reroute in one frame when an Obstacle enters or leaves the Solid
-  body in Detach Outside.
-- The final path uses sampled vector geometry. Higher quality increases detail
-  and evaluation cost.
-- Cavalry scene internals can change between application versions. If a future
-  Cavalry release changes JavaScript Deformer or dynamic-array behavior, an
-  updated template may be required.
-
-## Upgrading from Convex Hull Belt Deformer
-
-This repository replaces the earlier **Convex Hull Belt Deformer** package.
-The current entry point and asset directory are:
+This repository replaces the earlier **Convex Hull Belt Deformer**. The current
+package uses:
 
 ```text
 Vector Metaball Deformer.js
 Vector Metaball Deformer_assets/
 ```
 
-Remove or archive the old `Belt Outline Deformer.js` package to avoid launching
-the obsolete panel by mistake. Existing scenes can be upgraded by selecting the
-old Convex Hull and clicking **Sync** with the new panel. Save a backup of
-important production scenes before upgrading generated expressions.
+Remove or archive the obsolete `Belt Outline Deformer.js` package so the old
+panel is not launched by mistake. Back up important scenes, install the current
+files, select each old Hull, and click **Sync** once to update its stored
+expression.
+
+## Troubleshooting
+
+| Problem | Resolution |
+|---|---|
+| The create button asks for two Shapes | Select at least two Shape layers with closed path output. |
+| An existing Hull is not detected | Select the Convex Hull itself; include source Shapes when adding inputs. |
+| An Obstacle does nothing in Detach Outside | A fully external Obstacle is intentionally ignored. Move it into contact or choose Pool. |
+| Pairs does nothing | Select Metaball first. Pairs is not available in Belt. |
+| Belt separates by distance | Select the Hull and Sync it to replace an expression from an older build. |
+| A copied Composition is broken | Select the copied Hull and Sync. Upgrade the original before copying again when possible. |
+| Removing a Shape changes unrelated geometry | Install the latest files and Sync once so the validated removal workflow is stored. |
+| Updated files do not change an old scene | Generated expressions are stored in the scene. Sync each old Hull once. |
+| A template is missing | Restore `Vector Metaball Deformer_assets` next to the main script. |
+
+## How It Works
+
+1. The native Convex Hull provides the host mesh and material.
+2. Solid and Obstacle paths are evaluated in Deformer host space.
+3. Closed contours become convex polygon envelopes.
+4. Belt builds polygon tangent chains.
+5. Metaball builds rounded bridge geometry; Pairs adds tapered webs only within
+   its threshold.
+6. The generated path replaces the first Hull mesh path while preserving its
+   material, opacity, fill, stroke, and layer configuration.
+7. Native `mergeOverlaps` cleanup is used where overlapping contours must be
+   unified.
+
+Generated metadata records the template version, Style, Mode, input counts,
+and recoverable Obstacle hierarchy data so the panel can edit rigs safely.
+
+## Package Structure
+
+```text
+cavalry-convex-hull-belt-deformer/
+├── Vector Metaball Deformer.js
+├── Vector Metaball Deformer_assets/
+│   ├── stay_connected_template.js
+│   └── detach_outside_template.js
+├── .gitignore
+└── README.md
+```
+
+The repository folder may be renamed. The `Vector Metaball Deformer_assets`
+directory name and its position beside the main script must not change.
+
+## Known Limitations
+
+- Strongly concave inputs use convex envelopes.
+- Detach Outside topology may reroute in one frame as an Obstacle crosses the
+  Solid-body boundary.
+- Higher quality increases path density and evaluation cost.
+- Future Cavalry changes to JavaScript Deformers or dynamic arrays may require
+  updated templates.
 
 ## Validation
 
-Before publishing, the following checks are run:
+The current package is checked with:
 
-- JavaScript syntax validation for the panel script.
-- Placeholder substitution followed by syntax validation for both generated
-  expression templates.
-- Verification that the English UI contains no obsolete icon-button code.
-- Verification that Pairs routing exists only in the Metaball template path.
-
-## Repository
+- JavaScript syntax validation for the panel.
+- placeholder expansion and syntax validation for both expression templates.
+- checks that the UI uses English text and no obsolete icon-button code.
+- checks that distance-based Pairs routing is Metaball-only.
 
 Project home:
 [fafamotion/cavalry-convex-hull-belt-deformer](https://github.com/fafamotion/cavalry-convex-hull-belt-deformer)
