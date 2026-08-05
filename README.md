@@ -21,6 +21,7 @@ tangent Belt or a rounded vector Metaball around animated Shape layers.
 | Styles | Belt, Metaball |
 | Belt modes | Pool, Detach Outside |
 | Metaball modes | Pool, Detach Outside, Pairs |
+| Connection routing | Auto Connect or persistent Lock Connections |
 | UI language | English text buttons |
 | Live updates | Shape transforms, animation, Duplicators, and Deformer controls |
 
@@ -37,6 +38,7 @@ separates Shapes by distance.
 - [Styles and Modes](#styles-and-modes)
 - [Deformer Controls](#deformer-controls)
 - [Editing a Rig](#editing-a-rig)
+- [Locking Connections](#locking-connections)
 - [Copying Compositions](#copying-compositions)
 - [Duplicator Support](#duplicator-support)
 - [When to Sync](#when-to-sync)
@@ -53,6 +55,8 @@ separates Shapes by distance.
 - Supports **Pool**, **Detach Outside**, and Metaball-only **Pairs**.
 - Manages input roles as **Solids** and **Obstacles**.
 - Adds, removes, clears, or swaps roles without resetting unrelated Shapes.
+- Locks each Obstacle to its current Solid edge when automatic nearest-edge
+  switching is not wanted.
 - Preserves compatible control values, keyframes, interpolation, Bezier
   handles, and direct control connections during a rebuild.
 - Parents the JavaScript Deformer to its Hull to improve Composition copying
@@ -112,6 +116,7 @@ tool uses the existing-Hull sync workflow instead of creating another Hull.
 [ Add Solid ] [ Remove Selected ] [ Swap Roles            ]
 [ Add Obstacle ] [ Clear All Obstacles ] [ Sync           ]
 [ Belt ] [ Metaball ] [ Pool ] [ Detach Outside ] [ Pairs ]
+[                    Lock Connections                     ]
 Style: ...                         Mode: ...
 Selected: ... layers
 Status message
@@ -130,6 +135,7 @@ The selected Style and Mode buttons receive an `Active:` prefix.
 | **Sync** | Rebuilds the generated expression and refreshes input metadata. |
 | **Belt / Metaball** | Selects the outline style. |
 | **Pool / Detach Outside / Pairs** | Selects the topology behavior; Pairs requires Metaball. |
+| **Lock Connections / Auto Connect** | Freezes current Obstacle-to-Solid-edge assignments, or restores automatic nearest-edge routing. |
 
 ## Solids and Obstacles
 
@@ -228,6 +234,28 @@ Select the target Convex Hull together with the source Shapes you want to edit.
 - **Swap Roles:** performs both role directions in one transaction.
 - **Clear All Obstacles:** leaves the Solid body and Solid connections intact.
 
+## Locking Connections
+
+Pool and Detach Outside normally assign every Obstacle to the nearest Solid
+edge on each evaluation. If an Obstacle moves across the body, it can therefore
+switch to a different side automatically.
+
+Click **Lock Connections** to snapshot the current assignments:
+
+- Shape geometry, transforms, tangents, and animation continue to update.
+- Each Obstacle stays assigned to the same pair of Solid inputs.
+- With two Solids, the selected side of that pair is also retained.
+- Detach Outside may still stop including a fully external Obstacle; when it
+  returns, it reconnects to its locked edge.
+- The button changes to **Auto Connect**. Click it to restore nearest-edge
+  selection.
+
+Locked routes are stored in generated expression metadata, so they survive
+Sync, reopening the panel, and Composition copying. Adding, removing, or
+swapping inputs clears the lock because the topology has changed.
+
+Pairs cannot be locked: Pairs is intentionally a live distance-based topology.
+
 ## Copying Compositions
 
 The JavaScript Deformer is stored below its Convex Hull. This helps Cavalry copy
@@ -269,6 +297,9 @@ Use **Sync** when:
 - the script or template files were updated.
 - the panel reports an old or inconsistent input layout.
 
+If input topology changes while connections are locked, the tool safely returns
+to Auto Connect. Arrange the new topology, then click Lock Connections again.
+
 Style and Mode buttons rebuild an existing rig automatically when required.
 
 ## Upgrade from the Old Belt Deformer
@@ -294,6 +325,8 @@ expression.
 | An existing Hull is not detected | Select the Convex Hull itself; include source Shapes when adding inputs. |
 | An Obstacle does nothing in Detach Outside | A fully external Obstacle is intentionally ignored. Move it into contact or choose Pool. |
 | Pairs does nothing | Select Metaball first. Pairs is not available in Belt. |
+| Lock Connections reports an error | Add at least one Obstacle and use Pool or Detach Outside; Pairs cannot be locked. |
+| A locked route returned to Auto Connect | Adding, removing, or swapping inputs invalidates stored edge indexes and intentionally clears the lock. |
 | Belt separates by distance | Select the Hull and Sync it to replace an expression from an older build. |
 | A copied Composition is broken | Select the copied Hull and Sync. Upgrade the original before copying again when possible. |
 | Removing a Shape changes unrelated geometry | Install the latest files and Sync once so the validated removal workflow is stored. |

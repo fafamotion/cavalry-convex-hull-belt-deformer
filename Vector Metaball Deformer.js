@@ -22,6 +22,8 @@ var activeHullId = "";
 var activeDeformerId = "";
 var currentMode = "connected";
 var currentStyle = "belt";
+var currentConnectionsLocked = false;
+var currentLockedRoutes = [];
 var isWorking = false;
 
 function textButton(text, tooltip) {
@@ -50,6 +52,7 @@ var metaballButton = textButton("Metaball", "Vector Metaball style - rolling-bal
 var connectedButton = textButton("Pool", "Stay Connected - one liquid pool, never separates");
 var disconnectedButton = textButton("Detach Outside", "Detach Outside - Obstacles stop affecting the Hull once fully outside; Solids remain connected");
 var pairsButton = textButton("Pairs", "Metaball only - nearby Shapes form distance-based liquid pairs");
+var lockConnectionsButton = textButton("Lock Connections", "Freeze each Obstacle on its current Solid edge; click Auto Connect to restore nearest-edge routing");
 
 function showStatus(message) {
   statusLabel.setText(message);
@@ -86,6 +89,10 @@ function updateModeUI() {
   setToggleText(pairsButton, currentMode === "pairs", "Pairs");
 }
 
+function updateConnectionUI() {
+  lockConnectionsButton.setText(currentConnectionsLocked ? "Auto Connect" : "Lock Connections");
+}
+
 function readMeta(deformerId) {
   if (!deformerId || !api.layerExists(deformerId)) return null;
   var expression = "";
@@ -98,6 +105,8 @@ function readMeta(deformerId) {
       core.kind = "core";
       if (!core.style) core.style = "belt";
       core.unbreakable = !!core.unbreakable;
+      core.connectionsLocked = !!core.connectionsLocked;
+      core.lockedRoutes = core.lockedRoutes instanceof Array ? core.lockedRoutes : [];
       return core;
     } catch (coreError) {}
   }
@@ -195,6 +204,122 @@ function describeLayers(hullId, layers) {
     result.push({ name: name, type: type, path: hierarchyIndexPath(rootId, layers[i]) });
   }
   return result;
+}
+
+function routingBox(layerId) {
+  var box = api.getBoundingBox(layerId, true);
+  if (!box) throw new Error("Could not read the current Shape bounds.");
+  var width = Number(box.width) || 0;
+  var height = Number(box.height) || 0;
+  var cx = box.centre && isFinite(box.centre.x) ? Number(box.centre.x) : Number(box.x) + width * 0.5;
+  var cy = box.centre && isFinite(box.centre.y) ? Number(box.centre.y) : Number(box.y) + height * 0.5;
+  if (!isFinite(cx) || !isFinite(cy)) throw new Error("Could not read the current Shape position.");
+  return {
+    centre: { x: cx, y: cy },
+    corners: [
+      { x: cx - width * 0.5, y: cy - height * 0.5 },
+      { x: cx + width * 0.5, y: cy - height * 0.5 },
+      { x: cx + width * 0.5, y: cy + height * 0.5 },
+      { x: cx - width * 0.5, y: cy + height * 0.5 }
+    ]
+  };
+}
+
+function routingCross(a, b, c) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function routingHull(points) {
+  var sorted = points.slice().sort(function(a, b) {
+    return a.x !== b.x ? a.x - b.x : a.y - b.y;
+  });
+  if (sorted.length < 3) return sorted;
+  var lower = [];
+  for (var i = 0; i < sorted.length; i++) {
+    while (lower.length >= 2 && routingCross(lower[lower.length - 2], lower[lower.length - 1], sorted[i]) <= 0) lower.pop();
+    lower.push(sorted[i]);
+  }
+  var upper = [];
+  for (var j = sorted.length - 1; j >= 0; j--) {
+    while (upper.length >= 2 && routingCross(upper[upper.length - 2], upper[upper.length - 1], sorted[j]) <= 0) upper.pop();
+    upper.push(sorted[j]);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function routingRing(boxes) {
+  if (boxes.length <= 2) {
+    var shortOrder = [];
+    for (var s = 0; s < boxes.length; s++) shortOrder.push(s);
+    return shortOrder;
+  }
+  var cloud = [];
+  for (var i = 0; i < boxes.length; i++) {
+    for (var c = 0; c < boxes[i].corners.length; c++) {
+      cloud.push({ x: boxes[i].corners[c].x, y: boxes[i].corners[c].y, owner: i });
+    }
+  }
+  var hull = routingHull(cloud);
+  var order = [];
+  var seen = {};
+  for (var h = 0; h < hull.length; h++) {
+    if (seen[hull[h].owner]) continue;
+    seen[hull[h].owner] = true;
+    order.push(hull[h].owner);
+  }
+  if (order.length >= 2) return order;
+  for (var f = 0; f < boxes.length; f++) order.push(f);
+  return order;
+}
+
+function routingDistanceToSegment(point, a, b) {
+  var vx = b.x - a.x;
+  var vy = b.y - a.y;
+  var length2 = vx * vx + vy * vy;
+  if (length2 <= 1e-9) return Math.hypot(point.x - a.x, point.y - a.y);
+  var t = ((point.x - a.x) * vx + (point.y - a.y) * vy) / length2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(point.x - (a.x + vx * t), point.y - (a.y + vy * t));
+}
+
+function captureLockedRoutes(solids, obstacles) {
+  if (solids.length < 2) throw new Error("At least two Solids are required to lock connections.");
+  if (!obstacles.length) throw new Error("Add at least one Obstacle before locking connections.");
+  var solidBoxes = [];
+  for (var i = 0; i < solids.length; i++) solidBoxes.push(routingBox(solids[i]));
+  var ring = routingRing(solidBoxes);
+  var routes = [];
+  for (var o = 0; o < obstacles.length; o++) {
+    var obstacleCentre = routingBox(obstacles[o]).centre;
+    var bestA = ring[0];
+    var bestB = ring[1 % ring.length];
+    var bestDistance = Infinity;
+    var edgeCount = ring.length === 2 ? 1 : ring.length;
+    for (var e = 0; e < edgeCount; e++) {
+      var aIndex = ring[e];
+      var bIndex = ring[(e + 1) % ring.length];
+      var distance = routingDistanceToSegment(obstacleCentre, solidBoxes[aIndex].centre, solidBoxes[bIndex].centre);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestA = aIndex;
+        bestB = bIndex;
+      }
+    }
+    var sideValue = routingCross(solidBoxes[bestA].centre, solidBoxes[bestB].centre, obstacleCentre);
+    routes.push({ a: bestA, b: bestB, side: sideValue < 0 ? -1 : 1 });
+  }
+  return routes;
+}
+
+function lockedRoutesAreValid(solidCount, obstacleCount) {
+  if (!currentConnectionsLocked || currentMode === "pairs" || currentLockedRoutes.length !== obstacleCount) return false;
+  for (var i = 0; i < currentLockedRoutes.length; i++) {
+    var route = currentLockedRoutes[i];
+    if (!route || route.a < 0 || route.b < 0 || route.a >= solidCount || route.b >= solidCount || route.a === route.b) return false;
+  }
+  return true;
 }
 
 function descriptorMatches(layerId, descriptor) {
@@ -350,6 +475,8 @@ function buildExpression(mode, style, solidCount, obstacleCount, obstacleDescrip
   source = source.replace(/__UNBREAKABLE__/g, "false");
   source = source.replace(/__PAIR_MODE__/g, mode === "pairs" ? "true" : "false");
   source = source.replace(/__DETACH_MODE__/g, mode);
+  source = source.replace(/__CONNECTIONS_LOCKED__/g, currentConnectionsLocked ? "true" : "false");
+  source = source.replace(/__LOCKED_ROUTES__/g, JSON.stringify(currentLockedRoutes || []));
   return source;
 }
 
@@ -544,12 +671,25 @@ function rebuild(hullId, deformerId, obstacles) {
   obstacles = uniqueValid(obstacles, excluded);
   var ordered = solids.concat(obstacles);
   var snapshot = snapshotCoreDeformer(deformerId);
+  var obstacleDescriptors = describeLayers(hullId, obstacles);
+  var previousMeta = readMeta(deformerId);
+
+  var topologyChanged = previousMeta && (
+    previousMeta.solidCount !== solids.length ||
+    previousMeta.obstacleCount !== obstacles.length ||
+    JSON.stringify(previousMeta.obstacles || []) !== JSON.stringify(obstacleDescriptors)
+  );
+  if (currentConnectionsLocked && (topologyChanged || !lockedRoutesAreValid(solids.length, obstacles.length))) {
+    currentConnectionsLocked = false;
+    currentLockedRoutes = [];
+    updateConnectionUI();
+  }
 
   isWorking = true;
   try {
     prepareV2Controls(deformerId);
     for (var i = 0; i < ordered.length; i++) addLayerInput(deformerId, ordered[i], CONTROL_COUNT + i, i);
-    api.set(deformerId, { expression: buildExpression(currentMode, currentStyle, solids.length, obstacles.length, describeLayers(hullId, obstacles)) });
+    api.set(deformerId, { expression: buildExpression(currentMode, currentStyle, solids.length, obstacles.length, obstacleDescriptors) });
     api.rename(deformerId, "Convex Hull Vector Metaball V2");
   } catch (rebuildError) {
     if (snapshot) {
@@ -599,6 +739,11 @@ function removeObstacleInputs(hullId, deformerId, obstacleIndexes, remainingCoun
   }
   if (remainingCount !== obstacleCount - obstacleIndexes.length) {
     throw new Error("The remaining Obstacle count is inconsistent; use Sync and try again.");
+  }
+  if (currentConnectionsLocked && !lockedRoutesAreValid(solidCount, remainingCount)) {
+    currentConnectionsLocked = false;
+    currentLockedRoutes = [];
+    updateConnectionUI();
   }
   var snapshot = snapshotCoreDeformer(deformerId);
   if (!snapshot) throw new Error("Could not capture the Deformer state before removal.");
@@ -1091,8 +1236,15 @@ function applyMode(mode) {
     return;
   }
   var previousMode = currentMode;
+  var previousConnectionsLocked = currentConnectionsLocked;
+  var previousLockedRoutes = currentLockedRoutes.slice();
   var editingExisting = false;
   currentMode = mode;
+  if (mode === "pairs") {
+    currentConnectionsLocked = false;
+    currentLockedRoutes = [];
+    updateConnectionUI();
+  }
   updateModeUI();
   try {
     var hullId = selectedHull();
@@ -1111,11 +1263,48 @@ function applyMode(mode) {
   } catch (error) {
     if (editingExisting) {
       currentMode = previousMode;
+      currentConnectionsLocked = previousConnectionsLocked;
+      currentLockedRoutes = previousLockedRoutes;
       updateModeUI();
+      updateConnectionUI();
       showError(error.message || String(error));
     } else {
       showStatus("New Deformers will use " + niceMode(mode) + ".");
     }
+  }
+}
+
+function applyConnectionLock() {
+  var previousLocked = currentConnectionsLocked;
+  var previousRoutes = currentLockedRoutes.slice();
+  var editingExisting = false;
+  try {
+    if (currentMode === "pairs") throw new Error("Lock Connections is unavailable in Pairs mode.");
+    var hullId = selectedHull();
+    var deformerId = findAttachedDeformer(hullId);
+    if (!deformerId) throw new Error("Create or Sync a Deformer before locking connections.");
+    editingExisting = true;
+    var obstacles = existingObstacles(deformerId, hullId);
+    if (currentConnectionsLocked) {
+      currentConnectionsLocked = false;
+      currentLockedRoutes = [];
+    } else {
+      currentLockedRoutes = captureLockedRoutes(connectedLayers(hullId, "shapes"), obstacles);
+      currentConnectionsLocked = true;
+    }
+    updateConnectionUI();
+    var exclusive = rebuildExclusive(hullId, deformerId, obstacles);
+    api.select([hullId]);
+    showStatus(currentConnectionsLocked ?
+      "Locked " + exclusive.result.obstacles + " Obstacle connection(s)." :
+      "Auto Connect restored for " + exclusive.result.obstacles + " Obstacle(s).");
+  } catch (error) {
+    if (editingExisting) {
+      currentConnectionsLocked = previousLocked;
+      currentLockedRoutes = previousRoutes;
+      updateConnectionUI();
+    }
+    showError(error.message || String(error));
   }
 }
 
@@ -1167,9 +1356,16 @@ function loadSelection() {
       currentMode = meta.mode;
       currentStyle = meta.style || "belt";
       if (currentStyle === "belt" && currentMode === "pairs") currentMode = "disconnected";
+      currentConnectionsLocked = !!meta.connectionsLocked && currentMode !== "pairs";
+      currentLockedRoutes = currentConnectionsLocked ? (meta.lockedRoutes || []) : [];
       updateModeUI();
       updateStyleUI();
-      showStatus("Loaded " + niceStyle(currentStyle) + ": " + meta.solidCount + " Solid(s), " + meta.obstacleCount + " Obstacle(s).");
+      updateConnectionUI();
+      showStatus("Loaded " + niceStyle(currentStyle) + ": " + meta.solidCount + " Solid(s), " + meta.obstacleCount + " Obstacle(s), " + (currentConnectionsLocked ? "Connections Locked." : "Auto Connect."));
+    } else {
+      currentConnectionsLocked = false;
+      currentLockedRoutes = [];
+      updateConnectionUI();
     }
     return;
   }
@@ -1185,6 +1381,7 @@ clearButton.onClick = clearAll;
 connectedButton.onClick = function() { applyMode("connected"); };
 disconnectedButton.onClick = function() { applyMode("disconnected"); };
 pairsButton.onClick = function() { applyMode("pairs"); };
+lockConnectionsButton.onClick = applyConnectionLock;
 beltButton.onClick = function() { applyStyle("belt"); };
 metaballButton.onClick = function() { applyStyle("metaball"); };
 
@@ -1242,6 +1439,7 @@ mainLayout.add(createDeformerButton);
 mainLayout.add(solidsRow);
 mainLayout.add(obstaclesRow);
 mainLayout.add(togglesRow);
+mainLayout.add(lockConnectionsButton);
 mainLayout.add(stateRow);
 mainLayout.add(selectionLabel);
 mainLayout.add(statusLabel);
@@ -1250,9 +1448,10 @@ ui.add(mainLayout);
 ui.addCallbackObject(new AppCallbacks());
 ui.setBackgroundColor(ui.getThemeColor("Base"));
 ui.setMinimumWidth(540);
-ui.setMinimumHeight(220);
+ui.setMinimumHeight(250);
 selectionLabel.setText("Selected: " + api.getSelection().length + " layers");
 updateStyleUI();
 updateModeUI();
+updateConnectionUI();
 loadSelection();
 ui.show();
