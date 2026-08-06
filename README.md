@@ -46,6 +46,7 @@ separates Shapes by distance.
 - [Troubleshooting](#troubleshooting)
 - [How It Works](#how-it-works)
 - [Known Limitations](#known-limitations)
+- [License](#license)
 
 ## Features
 
@@ -369,6 +370,7 @@ cavalry-convex-hull-belt-deformer/
 │   ├── stay_connected_template.js
 │   └── detach_outside_template.js
 ├── .gitignore
+├── LICENSE
 └── README.md
 ```
 
@@ -392,6 +394,12 @@ The current package is checked with:
 - placeholder expansion and syntax validation for both expression templates.
 - checks that the UI uses English text and no obsolete icon-button code.
 - checks that distance-based Pairs routing is Metaball-only.
+
+## License
+
+This project is licensed under the [MIT License](./LICENSE).
+
+Copyright © 2026 FaFa Motion.
 
 Project home:
 [fafamotion/cavalry-convex-hull-belt-deformer](https://github.com/fafamotion/cavalry-convex-hull-belt-deformer)
